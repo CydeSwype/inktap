@@ -20,6 +20,9 @@ import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.nfc.tech.NfcA
+import android.nfc.tech.NfcB
+import android.nfc.tech.NfcF
+import android.nfc.tech.NfcV
 import android.nfc.tech.TagTechnology
 import android.os.Build
 import android.os.Bundle
@@ -344,7 +347,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             return
         }
         showSensor(NO_TAG, R.color.text2)
-        adapter.enableReaderMode(this, this, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
+        // Every tag type, though the screens so far are all type A: a tag we can't use should say so, not look like no tag.
+        adapter.enableReaderMode(
+            this, this,
+            NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or
+                NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK,
+            null,
+        )
     }
 
     override fun onPause() {
@@ -377,7 +386,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     /** Watches a tag that isn't being written. True once the user presses Ready to send, false when the tag leaves. */
     private fun waitForArm(tag: Tag): Boolean {
-        val tech: TagTechnology = IsoDep.get(tag) ?: NfcA.get(tag) ?: return false
+        val tech: TagTechnology = IsoDep.get(tag) ?: NfcA.get(tag) ?: NfcB.get(tag) ?: NfcF.get(tag) ?: NfcV.get(tag) ?: return false
         try {
             tech.connect()
             while (tech.isConnected) {
@@ -438,15 +447,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         else @Suppress("DEPRECATION") v.vibrate(pattern, -1)
     }
 
-    /** ", about N cm from the top" on phones that say where their NFC antenna is (Android 14 on, and not all do). */
+    /** Where to hold the tag, on phones that say where their NFC antenna is (Android 14 on, and not all do). */
     private fun antennaHint(): String {
         if (Build.VERSION.SDK_INT < 34) return ""
         val info = runCatching { nfc?.nfcAntennaInfo }.getOrNull() ?: return ""
         val antenna = info.availableNfcAntennas.firstOrNull() ?: return ""
-        // Millimetres, measured from the bottom left of the screen side.
-        val fromTop = info.deviceHeight - antenna.locationY
-        Log.d(TAG, "antenna ${antenna.locationX},${antenna.locationY} on ${info.deviceWidth}x${info.deviceHeight} mm")
-        return if (fromTop in 1 until info.deviceHeight) ", about ${maxOf(1, (fromTop + 5) / 10)} cm from the top" else ""
+        Log.d(TAG, "antenna ${antenna.locationX},${antenna.locationY} of ${info.deviceWidth}x${info.deviceHeight}")
+        return antennaHint(info.deviceHeight, antenna.locationY)
     }
 
     /** Takes the size a 4-colour panel reported, so the crop and preview match it. */
@@ -551,5 +558,21 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         private const val KEY_FRAME_W = "frame_w"
         private const val KEY_FRAME_H = "frame_h"
         private val DEFAULTS = intArrayOf(50, 55, 80, 50) // brightness, contrast, colour, midtones; 50 = unchanged
+    }
+}
+
+/**
+ * [y] is the antenna's height above the bottom edge. The API promises millimetres, but a OnePlus 10 Pro answers
+ * in screen pixels (1510 of 2414), so only a believable phone height is turned into centimetres.
+ */
+internal fun antennaHint(height: Int, y: Int): String {
+    val fromTop = height - y
+    if (y <= 0 || fromTop <= 0) return ""
+    if (height in 100..250) return ", about ${maxOf(1, (fromTop + 5) / 10)} cm from the top"
+    return when (fromTop * 100 / height) {
+        in 0..24 -> ", near the top"
+        in 25..44 -> ", a little above the middle"
+        in 45..55 -> ", in the middle"
+        else -> ", below the middle"
     }
 }

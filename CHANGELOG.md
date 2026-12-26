@@ -9,6 +9,7 @@
 - The preview shows paper-like white and black, closer to how the panel looks.
 - If a screen answers in a layout the app doesn't know, nothing is written and its details are copied to the clipboard for a bug report.
 - Live tag feedback: the status card shows whether a tag is on the phone, and the phone buzzes when it finds one, finishes or fails. If nothing is found for 12 seconds, it suggests where to hold the tag.
+- Tags of every NFC type are noticed, so one the app can't use says so instead of looking like no tag.
 - Pressing **Ready to send** with the tag already on the phone starts the write; before, you had to lift it and tap again.
 - Privacy policy (PRIVACY.md) and an app bundle build for Google Play.
 
