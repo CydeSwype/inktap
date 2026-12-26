@@ -5,28 +5,32 @@ import android.nfc.tech.IsoDep
 import android.util.Log
 import java.io.IOException
 
-/** 200x200 4-colour battery-less keychain over IsoDep. */
+/**
+ * 4-colour battery-less NFC e-paper over IsoDep (Einky keychains and photo frames, and similar panels).
+ * The panel reports its size, so this driver takes any 4-colour size: until a panel has been read,
+ * [width] and [height] hold the last size seen (200x200, the keychain, at first).
+ */
 object BwryKeychain : Device {
-    override val id = "bwry-200"
-    override val name = "4-colour keychain"
-    override val width = 200
-    override val height = 200
+    override val id = "bwry-200" // kept from the keychain-only driver so saved choices still match
+    override val name = "4-colour NFC frame or keychain (size detected)"
+    @Volatile override var width = 200
+    @Volatile override var height = 200
     override val palette = BwryProtocol.PALETTE
 
     override fun write(tag: Tag, image: ByteArray, progress: (Int) -> Unit) {
-        val iso = IsoDep.get(tag) ?: throw DeviceError("This tag is not a supported e-paper keychain.")
+        val iso = IsoDep.get(tag) ?: throw DeviceError("This tag is not a supported 4-colour e-paper screen.")
         try {
             iso.connect()
             iso.timeout = 5000
-            val cfg = BwryProtocol.parseConfig(send(iso, BwryProtocol.CMD_CONFIG.unhex()), send(iso, BwryProtocol.CMD_MODE.unhex()))
-                ?: throw DeviceError("Unsupported keychain layout. Nothing was written.")
-            if (cfg.width * cfg.height != image.size) throw DeviceError("Unexpected screen size ${cfg.width}x${cfg.height}. Nothing was written.")
+            val cfg = readConfig(iso)
+            // The photo was cropped for another size: don't write, let the user re-crop for this panel.
+            if (cfg.width * cfg.height != image.size || cfg.width != width || cfg.height != height) throw FrameDetected(cfg.width, cfg.height)
             val data = BwryProtocol.pack(cfg, image)
             val per = data.size / cfg.sections
             val apdus = (0 until cfg.sections).flatMap { s -> BwryProtocol.sectionApdus(s, data.copyOfRange(s * per, (s + 1) * per)) }
             apdus.forEachIndexed { i, apdu ->
                 val r = send(iso, apdu)
-                if (!BwryProtocol.isOk(r)) throw DeviceError("Keychain rejected the data (${r.hex()}). Try again.")
+                if (!BwryProtocol.isOk(r)) throw DeviceError("The screen rejected the data (${r.hex()}). Try again.")
                 progress(UPLOAD_SHARE * (i + 1) / apdus.size)
             }
             iso.timeout = 50000
@@ -38,11 +42,23 @@ object BwryKeychain : Device {
         }
     }
 
+    private fun readConfig(iso: IsoDep): BwryProtocol.Config {
+        var info = send(iso, BwryProtocol.CMD_CONFIG.unhex())
+        if (!BwryProtocol.isOk(info)) {
+            // Some cards answer 00D1 only after the auth command.
+            send(iso, BwryProtocol.CMD_AUTH.unhex())
+            info = send(iso, BwryProtocol.CMD_CONFIG.unhex())
+        }
+        val mode = send(iso, BwryProtocol.CMD_MODE.unhex())
+        return BwryProtocol.parseConfig(info, mode)
+            ?: throw UnsupportedScreen("info=${info.hex()} mode=${mode.hex()}")
+    }
+
     // Start the redraw, then poll status: the steady traffic keeps the battery-less panel powered.
     // 019000 = redrawing, 009000 = idle/done.
     private fun refresh(iso: IsoDep, progress: (Int) -> Unit) {
         val r = send(iso, BwryProtocol.refreshApdu(0, withFlag = true)).hex()
-        if (r != "9000" && r != "009000" && r != "019000") throw IOException("refresh refused ($r)")
+        if (!r.endsWith("9000")) throw IOException("refresh refused ($r)")
         val start = System.currentTimeMillis()
         var started = r == "019000"
         while (System.currentTimeMillis() - start < 60_000) {

@@ -15,8 +15,14 @@ class BwryProtocolTest {
         assertEquals(BwryProtocol.Config(200, 200, flipH = false, flipV = false, hasPower = false), BwryProtocol.parseConfig(info, mode))
     }
 
+    @Test fun keychainNeedsNoModeString() {
+        // Colour mode 0x07 is enough on its own; the mode string only matters for older firmware.
+        assertEquals(200, BwryProtocol.parseConfig(info, "9000".unhex())?.width)
+    }
+
     @Test fun refusesUnknownLayout() {
-        assertNull(BwryProtocol.parseConfig(info, "9000".unhex()))
+        val other = info.copyOf().also { it[3] = 0x31 }
+        assertNull(BwryProtocol.parseConfig(other, "9000".unhex()))
     }
 
     @Test fun packsTwoBitCodesMirroredMsbFirst() {

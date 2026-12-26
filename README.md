@@ -4,13 +4,15 @@
 
 Noinky puts your photos on battery-less NFC e-paper keychains and tags. Crop a photo on your phone, preview it in the panel's inks, then hold the tag to the back of the phone. The phone's NFC field powers the panel while it redraws.
 
-No accounts, no network, no dependencies.
+No accounts, no network, no dependencies. See [PRIVACY.md](PRIVACY.md).
 
 ## Supported devices
 
 | Screen | Pixels | Inks | Status |
 |---|---|---|---|
 | Einky 4-colour keychain | 200x200 | black, white, red, yellow | works |
+| Einky 4-colour photo magnet / frame | read from the screen | black, white, red, yellow | experimental |
+| Good Display 4-colour cards | 400x300, 296x128, 250x128 | black, white, red, yellow | experimental |
 | Waveshare 1.54" | 200x200 | black, white, red | experimental |
 | Waveshare 2.13" | 250x122 | black, white | experimental |
 | Waveshare 2.13" | 212x104 | black, white, red | experimental |
@@ -21,7 +23,7 @@ No accounts, no network, no dependencies.
 
 These are the screens Noinky is built for. Works means tested on real hardware; experimental means written from public protocol notes and not yet tried on a real screen. Other NFC e-paper tags might not work, but you're welcome to try: the app refuses tags it doesn't recognise without writing anything. If one works (or doesn't), open an issue. Waveshare boards marked Rev2.2 or V2 use a different NFC chip and are refused without writing; so are the four-colour (G) models. Apart from the 1.54", Waveshare sizes can't be told apart over NFC, so pick the right one: a wrong size may draw garbage.
 
-In the app's picker the Einky keychain is **4-colour keychain**, and the Waveshare screens are listed by size and inks.
+In the app's picker the Einky keychain and frames are **4-colour NFC frame or keychain (size detected)**. The first time you write to a screen of a new size, the app reads its size, reshapes the crop to fit and asks you to check it before writing, and the Waveshare screens are listed by size and inks.
 
 Noinky is an independent project, not affiliated with or endorsed by Einky or Waveshare. Their names are used only to identify the screens it targets.
 

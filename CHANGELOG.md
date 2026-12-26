@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0] - Unreleased
+
+### Added
+- The 4-colour driver reads the screen's size from the panel, so 4-colour NFC frames and magnets of any size work, not just the 200x200 keychain. The first tap on a new size stops before writing, reshapes the crop to the screen and asks you to check it.
+- Support for Good Display style 4-colour cards (400x300, 296x128, 250x128), including their rotated and mirrored layouts.
+- A **Lighten midtones** slider: opens up shadows without washing out whites, since e-paper prints darker than a phone screen.
+- The preview shows paper-like white and black, closer to how the panel looks.
+- If a screen answers in a layout the app doesn't know, nothing is written and its details are copied to the clipboard for a bug report.
+- Privacy policy (PRIVACY.md) and an app bundle build for Google Play.
+
+### Changed
+- Targets Android 16 (API 36), as Google Play requires.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

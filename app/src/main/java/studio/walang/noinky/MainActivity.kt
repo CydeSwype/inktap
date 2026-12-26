@@ -2,6 +2,8 @@ package studio.walang.noinky
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -30,9 +32,12 @@ import android.widget.Toast
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import studio.walang.noinky.device.BwryKeychain
 import studio.walang.noinky.device.DEVICES
 import studio.walang.noinky.device.Device
 import studio.walang.noinky.device.DeviceError
+import studio.walang.noinky.device.FrameDetected
+import studio.walang.noinky.device.UnsupportedScreen
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
@@ -80,7 +85,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             @Suppress("DEPRECATION")
             photo = s.getParcelable(KEY_PHOTO)
         }
-        val chosen = getPreferences(MODE_PRIVATE).getString(KEY_DEVICE, null)
+        val prefs = getPreferences(MODE_PRIVATE)
+        // The 4-colour driver takes whatever size the panel reported last time.
+        BwryKeychain.width = prefs.getInt(KEY_FRAME_W, BwryKeychain.width)
+        BwryKeychain.height = prefs.getInt(KEY_FRAME_H, BwryKeychain.height)
+        val chosen = prefs.getString(KEY_DEVICE, null)
         device = DEVICES.find { it.id == chosen } ?: DEVICES.first()
         buildUi()
         showDevice()
@@ -157,7 +166,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             addView(editor, match().apply { topMargin = 12.dp })
             addView(tools, match().apply { topMargin = 12.dp })
             addView(adjustHeader, match().apply { topMargin = 16.dp })
-            listOf("Brightness", "Contrast", "Colour").forEachIndexed { i, name ->
+            listOf("Brightness", "Contrast", "Colour", "Lighten midtones").forEachIndexed { i, name ->
                 addView(label(14f, R.color.text2).apply { text = name }, match().apply { topMargin = 4.dp })
                 addView(SeekBar(this@MainActivity).also(sliders::add).apply {
                     max = 100
@@ -218,7 +227,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     }
 
     private fun showDevice() {
-        deviceBtn.text = "Screen: ${device.name}"
+        deviceBtn.text = if (device === BwryKeychain) "Screen: ${device.name}, ${device.width}x${device.height}" else "Screen: ${device.name}"
         crop.aspect = device.width / device.height.toFloat()
     }
 
@@ -340,6 +349,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         try {
             img.device.write(tag, img.pixels) { p -> runOnUiThread { bar.progress = p } }
             go(State.EDITING, "Done", "The tag shows your photo. You can move it now.")
+        } catch (e: FrameDetected) {
+            runOnUiThread { adopt(e) }
+            go(State.EDITING, "Found your screen", e.message!!)
+        } catch (e: UnsupportedScreen) {
+            Log.w(TAG, "unsupported screen: ${e.details}")
+            runOnUiThread { copy("Noinky screen details", e.details) }
+            go(State.EDITING, "Couldn't write", e.message!!)
         } catch (e: DeviceError) {
             go(State.EDITING, "Couldn't write", e.message!!)
         } catch (e: Throwable) {
@@ -347,6 +363,20 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             Log.w(TAG, "write failed", e)
             go(State.ARMED, "Lost the tag", "Hold it flat and still on the back of the phone to try again.")
         }
+    }
+
+    /** Takes the size a 4-colour panel reported, so the crop and preview match it. */
+    private fun adopt(found: FrameDetected) {
+        BwryKeychain.width = found.width
+        BwryKeychain.height = found.height
+        getPreferences(MODE_PRIVATE).edit().putInt(KEY_FRAME_W, found.width).putInt(KEY_FRAME_H, found.height).apply()
+        val reshaped = crop.aspect != found.width / found.height.toFloat()
+        showDevice()
+        if (!reshaped) renderPreview()
+    }
+
+    private fun copy(label: String, text: String) {
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
     private fun resetEdits() {
@@ -377,9 +407,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         if (crop.bitmap == null || crop.width == 0) return
         val w = device.width
         val h = device.height
-        val idx = quantize(crop.render(w, h), w, h, device.palette, diffuse)
+        val idx = quantize(midtones(crop.render(w, h), levels[3]), w, h, device.palette, diffuse)
         frame = Frame(device, idx)
-        val bmp = Bitmap.createBitmap(IntArray(idx.size) { device.palette[idx[it].toInt()] or 0xFF000000.toInt() }, w, h, Bitmap.Config.ARGB_8888)
+        // Shown in paper-like inks so the preview looks like the panel, not a screen.
+        val shownInks = paperInks(device.palette)
+        val bmp = Bitmap.createBitmap(IntArray(idx.size) { shownInks[idx[it].toInt()] or 0xFF000000.toInt() }, w, h, Bitmap.Config.ARGB_8888)
         // Nearest-neighbour so the dither dots look like the panel, not a blur. Panels wider than the preview
         // (two thirds of the crop box) are averaged down, or the dots turn into stripes.
         val room = crop.width * 2 / 3
@@ -431,6 +463,8 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         private const val KEY_LEVELS = "levels"
         private const val KEY_DIFFUSE = "diffuse"
         private const val KEY_DEVICE = "device"
-        private val DEFAULTS = intArrayOf(50, 55, 80) // brightness, contrast, colour; 50 = unchanged
+        private const val KEY_FRAME_W = "frame_w"
+        private const val KEY_FRAME_H = "frame_h"
+        private val DEFAULTS = intArrayOf(50, 55, 80, 50) // brightness, contrast, colour, midtones; 50 = unchanged
     }
 }
