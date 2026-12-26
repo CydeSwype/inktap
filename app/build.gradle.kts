@@ -8,7 +8,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "studio.walang.noinky"
+        applicationId = "com.cydeswype.inktap"
         minSdk = 24
         targetSdk = 36
         versionCode = 3
@@ -16,13 +16,13 @@ android {
     }
 
     // Release signing comes from the environment (CI secrets); without it, assembleRelease stays unsigned.
-    val keystore = System.getenv("NOINKY_KEYSTORE")
+    val keystore = System.getenv("INKTAP_KEYSTORE")
     signingConfigs {
         if (keystore != null) create("release") {
             storeFile = file(keystore)
-            storePassword = System.getenv("NOINKY_KEYSTORE_PASSWORD")
-            keyAlias = "noinky"
-            keyPassword = System.getenv("NOINKY_KEYSTORE_PASSWORD")
+            storePassword = System.getenv("INKTAP_KEYSTORE_PASSWORD")
+            keyAlias = "upload"
+            keyPassword = System.getenv("INKTAP_KEYSTORE_PASSWORD")
         }
     }
     buildTypes {

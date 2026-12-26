@@ -354,7 +354,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             go(State.EDITING, "Found your screen", e.message!!)
         } catch (e: UnsupportedScreen) {
             Log.w(TAG, "unsupported screen: ${e.details}")
-            runOnUiThread { copy("Noinky screen details", e.details) }
+            runOnUiThread { copy("InkTap screen details", e.details) }
             go(State.EDITING, "Couldn't write", e.message!!)
         } catch (e: DeviceError) {
             go(State.EDITING, "Couldn't write", e.message!!)
@@ -456,7 +456,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     private val Int.dp get() = (this * resources.displayMetrics.density).toInt()
 
     companion object {
-        private const val TAG = "Noinky"
+        private const val TAG = "InkTap"
         private const val PICK = 1
         private const val MAX_SIDE = 2048
         private const val KEY_PHOTO = "photo"

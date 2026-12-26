@@ -84,7 +84,7 @@ object BwryKeychain : Device {
 
     private fun send(iso: IsoDep, apdu: ByteArray): ByteArray {
         val r = iso.transceive(apdu)
-        Log.d("Noinky", "> ${apdu.hex().take(40)}  < ${r.hex()}")
+        Log.d("InkTap", "> ${apdu.hex().take(40)}  < ${r.hex()}")
         return r
     }
 

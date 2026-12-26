@@ -11,6 +11,7 @@
 - Privacy policy (PRIVACY.md) and an app bundle build for Google Play.
 
 ### Changed
+- Renamed to InkTap (package `com.cydeswype.inktap`) for Google Play, with a new icon. Store listing draft and graphics are in `store/`.
 - Targets Android 16 (API 36), as Google Play requires.
 
 ## [0.2.0] - 2026-12-14
