@@ -42,6 +42,17 @@ Other panels need a driver; see [Adding a device](#adding-a-device).
 
 Every release is signed with the same key, so a new version installs over the old one. A debug build from your own machine uses a different key: uninstall the release first.
 
+## Help test InkTap on Google Play
+
+InkTap is in a closed test on Google Play, and Google needs at least 12 testers in the test for 14 days in a row before it can go public. If you have an Android phone with NFC and one of these frames, I'd love your help. You get a working app now, and I get to see how it does on more phones.
+
+1. Join the [InkTap testers group](https://groups.google.com/g/inktap) with the Google account you use on your phone.
+2. On your phone, open the [InkTap testing page](https://play.google.com/apps/testing/com.cydeswype.inktap) and tap **Become a tester**.
+3. Install InkTap from Google Play.
+4. Stay in the test for at least 14 days. If something goes wrong, open **Help** in the app, tap **Copy details for a report** and paste it into an [issue](https://github.com/CydeSwype/noinky/issues).
+
+If you installed the APK from Releases, uninstall it first, since the Play version is signed with a different key.
+
 ## Release
 
 Push a `v*` tag. `.github/workflows/release.yml` builds a signed APK and attaches it to a GitHub release. The key comes from the repo secrets `INKTAP_KEYSTORE_BASE64` and `INKTAP_KEYSTORE_PASSWORD` (key alias `upload`); keep a backup of the keystore, because losing it means users must uninstall to update.
