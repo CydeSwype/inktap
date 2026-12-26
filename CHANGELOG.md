@@ -11,7 +11,12 @@
 - Live tag feedback: the status card shows whether a tag is on the phone, and the phone buzzes when it finds one, finishes or fails. If nothing is found for 12 seconds, it suggests where to hold the tag.
 - Tags of every NFC type are noticed, so one the app can't use says so instead of looking like no tag.
 - Pressing **Ready to send** with the tag already on the phone starts the write; before, you had to lift it and tap again.
+- 432x432 4-colour magnets, tested on real hardware. If the phone gives the tag too little power to redraw, the app says so, keeps trying while you move the tag, and doesn't upload the photo again.
+- The app finds tags again by itself after the phone's NFC restarts.
 - Privacy policy (PRIVACY.md) and an app bundle build for Google Play.
+
+### Fixed
+- The PIN-style unlock command goes only to tags that have answered an e-paper command, never to a bank card.
 
 ### Changed
 - Renamed to InkTap (package `com.cydeswype.inktap`) for Google Play, with a new icon. Store listing draft and graphics are in `store/`.

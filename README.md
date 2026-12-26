@@ -75,7 +75,7 @@ interface Device {
     val width: Int
     val height: Int
     val palette: IntArray  // RGB of each ink; the image is indices into this
-    fun write(tag: Tag, image: ByteArray, progress: (Int) -> Unit)
+    fun write(tag: Tag, image: ByteArray, progress: (Int) -> Unit, status: (String, String) -> Unit)
 }
 ```
 

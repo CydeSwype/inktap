@@ -4,6 +4,7 @@ import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.util.Log
 import java.io.IOException
+import kotlin.concurrent.thread
 
 /**
  * 4-colour battery-less NFC e-paper over IsoDep (Einky keychains and photo frames, and similar panels).
@@ -17,7 +18,7 @@ object BwryKeychain : Device {
     @Volatile override var height = 200
     override val palette = BwryProtocol.PALETTE
 
-    override fun write(tag: Tag, image: ByteArray, progress: (Int) -> Unit) {
+    override fun write(tag: Tag, image: ByteArray, progress: (Int) -> Unit, status: (String, String) -> Unit) {
         val iso = IsoDep.get(tag) ?: throw DeviceError("This tag is not a supported 4-colour e-paper screen.")
         try {
             iso.connect()
@@ -25,33 +26,98 @@ object BwryKeychain : Device {
             val cfg = readConfig(iso)
             // The photo was cropped for another size: don't write, let the user re-crop for this panel.
             if (cfg.width * cfg.height != image.size || cfg.width != width || cfg.height != height) throw FrameDetected(cfg.width, cfg.height)
-            val data = BwryProtocol.pack(cfg, image)
-            val per = data.size / cfg.sections
-            val apdus = (0 until cfg.sections).flatMap { s -> BwryProtocol.sectionApdus(s, data.copyOfRange(s * per, (s + 1) * per)) }
-            apdus.forEachIndexed { i, apdu ->
-                val r = send(iso, apdu)
-                if (!BwryProtocol.isOk(r)) throw DeviceError("The screen rejected the data (${r.hex()}). Try again.")
-                progress(UPLOAD_SHARE * (i + 1) / apdus.size)
+            if (stored?.let { it.uid.contentEquals(tag.id) && it.image.contentEquals(image) } != true) {
+                stored = null
+                upload(iso, cfg, image, progress)
+                waitIdle(iso)
+                stored = Stored(tag.id, image)
+            } else {
+                Log.d("InkTap", "photo already on the tag")
+                // Redrawing the moment a starved tag is back knocks it straight off again, many times a second.
+                Thread.sleep(1000)
             }
-            iso.timeout = 50000
-            waitIdle(iso)
-            refresh(iso, progress)
+            iso.timeout = REDRAW_MAX_MS
+            // The polled redraw is the one proven on the keychain; bigger panels need to be told about low power.
+            if (cfg.width == 200 && cfg.height == 200) refresh(iso, progress) else heldRefresh(iso, stored!!, progress, status)
+            stored = null
             progress(100)
         } finally {
             runCatching { iso.close() }
         }
     }
 
+    /** A photo that is on the tag but not drawn yet, so a tag lost mid-redraw needs only the redraw again. NFC thread only. */
+    private class Stored(val uid: ByteArray, val image: ByteArray) {
+        var tries = 0
+        var losses = 0
+    }
+    private var stored: Stored? = null
+
+    private fun upload(iso: IsoDep, cfg: BwryProtocol.Config, image: ByteArray, progress: (Int) -> Unit) {
+        val data = BwryProtocol.pack(cfg, image)
+        val per = data.size / cfg.sections
+        val apdus = (0 until cfg.sections).flatMap { s -> BwryProtocol.sectionApdus(s, data.copyOfRange(s * per, (s + 1) * per)) }
+        apdus.forEachIndexed { i, apdu ->
+            val r = send(iso, apdu)
+            if (!BwryProtocol.isOk(r)) throw DeviceError("The screen rejected the data (${r.hex()}). Try again.")
+            progress(UPLOAD_SHARE * (i + 1) / apdus.size)
+        }
+    }
+
     private fun readConfig(iso: IsoDep): BwryProtocol.Config {
         var info = send(iso, BwryProtocol.CMD_CONFIG.unhex())
-        if (!BwryProtocol.isOk(info)) {
-            // Some cards answer 00D1 only after the auth command.
+        val mode = send(iso, BwryProtocol.CMD_MODE.unhex())
+        // Some cards answer 00D1 only after the auth command. That command is a standard PIN check, which a bank card
+        // could count as a wrong PIN, so send it only to a tag that has answered an e-paper command.
+        if (!BwryProtocol.isOk(info) && BwryProtocol.isOk(mode)) {
             send(iso, BwryProtocol.CMD_AUTH.unhex())
             info = send(iso, BwryProtocol.CMD_CONFIG.unhex())
         }
-        val mode = send(iso, BwryProtocol.CMD_MODE.unhex())
         return BwryProtocol.parseConfig(info, mode)
             ?: throw UnsupportedScreen("info=${info.hex()} mode=${mode.hex()}")
+    }
+
+    /**
+     * The tag answers only when the redraw is over. A 432x432 magnet needs more power than a phone gives it unless it sits
+     * just right, so on a low power alarm keep trying, with longer to charge, while the user moves it about.
+     */
+    private fun heldRefresh(iso: IsoDep, photo: Stored, progress: (Int) -> Unit, status: (String, String) -> Unit) {
+        val end = System.currentTimeMillis() + LOW_POWER_MAX_MS
+        while (true) {
+            val delay = CHARGE_DELAYS[photo.tries++ % CHARGE_DELAYS.size]
+            val start = System.currentTimeMillis()
+            val ticker = thread {
+                runCatching {
+                    // The alarm comes about a second after power-up, so past that the panel is drawing.
+                    Thread.sleep(delay * 100L + 2500)
+                    status("Drawing - don't move", "The picture may flash. Keep holding until it says Done.")
+                    val drawing = System.currentTimeMillis()
+                    while (true) {
+                        progress(redrawProgress(System.currentTimeMillis() - drawing))
+                        Thread.sleep(250)
+                    }
+                }
+            }
+            val r = try {
+                send(iso, BwryProtocol.refreshApdu(0, withFlag = false, delay = delay)).hex()
+            } catch (e: IOException) {
+                Log.d("InkTap", "lost ${System.currentTimeMillis() - start} ms into a redraw with delay $delay")
+                if (++photo.losses % MAX_LOSSES == 0) throw DeviceError(NO_POWER)
+                throw PowerLost()
+            } finally {
+                ticker.interrupt()
+                ticker.join()
+            }
+            val took = System.currentTimeMillis() - start
+            Log.d("InkTap", "redraw with delay $delay answered $r after $took ms")
+            when {
+                // No panel redraws this fast: it answered without waiting, so ask until it is done.
+                r.endsWith("9000") -> return if (took < 3000) pollRedraw(iso, progress) else Unit
+                r != BwryProtocol.LOW_POWER -> throw IOException("redraw refused ($r)")
+                System.currentTimeMillis() > end -> throw DeviceError(NO_POWER)
+            }
+            status("Needs more power", "Your photo is on the tag. Slide the tag a few millimetres at a time and pause; each buzz is a new try.")
+        }
     }
 
     // Start the redraw, then poll status: the steady traffic keeps the battery-less panel powered.
@@ -59,12 +125,16 @@ object BwryKeychain : Device {
     private fun refresh(iso: IsoDep, progress: (Int) -> Unit) {
         val r = send(iso, BwryProtocol.refreshApdu(0, withFlag = true)).hex()
         if (!r.endsWith("9000")) throw IOException("refresh refused ($r)")
+        pollRedraw(iso, progress, started = r == "019000")
+    }
+
+    private fun pollRedraw(iso: IsoDep, progress: (Int) -> Unit, started: Boolean = false) {
         val start = System.currentTimeMillis()
-        var started = r == "019000"
+        var started = started
         while (System.currentTimeMillis() - start < 60_000) {
             Thread.sleep(100)
             val elapsed = System.currentTimeMillis() - start
-            progress(minOf(99, UPLOAD_SHARE + ((100 - UPLOAD_SHARE) * elapsed / REDRAW_MS).toInt()))
+            progress(redrawProgress(elapsed))
             when (val s = send(iso, BwryProtocol.STATUS.unhex()).hex()) {
                 "019000" -> started = true
                 "009000" -> if (started || System.currentTimeMillis() - start > 3000) return
@@ -74,7 +144,10 @@ object BwryKeychain : Device {
         throw IOException("refresh timed out")
     }
 
-    // The tag drops off the field if refresh arrives while it is still storing a large upload.
+    private fun redrawProgress(elapsed: Long) = minOf(99, UPLOAD_SHARE + ((100 - UPLOAD_SHARE) * elapsed / REDRAW_MS).toInt())
+
+    // The keychain drops off the field if refresh arrives while it is still storing a large upload. Give up waiting after
+    // a few seconds and redraw anyway: a 432x432 magnet says 019000 for as long as its photo isn't drawn.
     private fun waitIdle(iso: IsoDep) {
         repeat(50) {
             if (send(iso, BwryProtocol.STATUS.unhex()).hex() != "019000") return
@@ -90,5 +163,10 @@ object BwryKeychain : Device {
 
     // Progress bar split: upload is quick, the ~17 s redraw dominates.
     private const val UPLOAD_SHARE = 30
+    private const val REDRAW_MAX_MS = 60_000
+    private const val NO_POWER = "The photo is on the tag, but your phone isn't giving it enough power to draw it. Take off any case, find a better spot and press Ready to send."
+    private const val MAX_LOSSES = 15
+    private const val LOW_POWER_MAX_MS = 90_000L
+    private val CHARGE_DELAYS = intArrayOf(20, 40, 10, 5) // 2 s first: the delay a 432x432 magnet first finished with
     private const val REDRAW_MS = 18_000L
 }

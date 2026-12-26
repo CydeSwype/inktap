@@ -51,4 +51,9 @@ class BwryProtocolTest {
             java.io.File(dir, "$n.lzo").writeBytes(BwryProtocol.lzoLiteral(raw))
         }
     }
+
+    @Test fun refreshCarriesPowerUpDelayAndWaitMode() {
+        assertEquals("F0D4858000", BwryProtocol.refreshApdu(0, withFlag = true).hex())
+        assertEquals("F0D4A80000", BwryProtocol.refreshApdu(0, withFlag = false, delay = 40).hex())
+    }
 }

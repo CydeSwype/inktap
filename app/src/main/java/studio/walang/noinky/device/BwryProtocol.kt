@@ -148,8 +148,17 @@ object BwryProtocol {
         return apdus
     }
 
-    fun refreshApdu(section: Int, withFlag: Boolean): ByteArray =
-        byteArrayOf(0xF0.toByte(), 0xD4.toByte(), 0x85.toByte(), (if (withFlag) section or 0x80 else section).toByte(), 0)
+    /** The panel's low voltage alarm: the phone isn't feeding the tag enough power to redraw. */
+    const val LOW_POWER = "68CA"
+
+    /**
+     * Redraw, after giving the panel [delay] x 100 ms to power up (1..127). With the flag the tag answers at once and is
+     * polled; without it, it answers when the redraw is over, or says why it failed.
+     */
+    fun refreshApdu(section: Int, withFlag: Boolean, delay: Int = 5): ByteArray {
+        require(delay in 1..127) // 0 means the panel has its own battery
+        return byteArrayOf(0xF0.toByte(), 0xD4.toByte(), (0x80 or delay).toByte(), (if (withFlag) section or 0x80 else section).toByte(), 0)
+    }
 
     /** Fallback when 00D1 is refused: some cards want this before anything else. */
     const val CMD_AUTH = "002000010420091210"

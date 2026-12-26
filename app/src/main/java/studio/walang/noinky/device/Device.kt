@@ -16,15 +16,21 @@ interface Device {
     /** RGB colours the panel shows; tune if previews and the panel disagree. */
     val palette: IntArray
 
-    /** Uploads [image] and waits for the redraw. Runs on the NFC thread; reports 0..100 through [progress]. */
+    /**
+     * Uploads [image] and waits for the redraw. Runs on the NFC thread; reports 0..100 through
+     * [progress] and anything the user should do through [status] (heading, body), which also buzzes the phone.
+     */
     @Throws(IOException::class)
-    fun write(tag: Tag, image: ByteArray, progress: (Int) -> Unit)
+    fun write(tag: Tag, image: ByteArray, progress: (Int) -> Unit, status: (String, String) -> Unit)
 }
 
 /** A failure the user can act on; the message is shown as is. */
 open class DeviceError(message: String) : IOException(message)
 
 val DEVICES: List<Device> = listOf(BwryKeychain) + NfcaProtocol.PANELS.map(::NfcaTag)
+
+/** The tag dropped off while drawing: too little power. The photo is on it, so only the redraw is left to retry. */
+class PowerLost : IOException("lost while drawing")
 
 /** The panel reported a size other than the one the image was rendered for. Nothing was written. */
 class FrameDetected(val width: Int, val height: Int) :

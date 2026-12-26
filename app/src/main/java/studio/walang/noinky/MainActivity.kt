@@ -2,9 +2,12 @@ package studio.walang.noinky
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -45,6 +48,7 @@ import studio.walang.noinky.device.DEVICES
 import studio.walang.noinky.device.Device
 import studio.walang.noinky.device.DeviceError
 import studio.walang.noinky.device.FrameDetected
+import studio.walang.noinky.device.PowerLost
 import studio.walang.noinky.device.UnsupportedScreen
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
@@ -81,7 +85,18 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     @Volatile private var frame: Frame? = null
     private val render = Runnable(::renderPreview)
     private val nudge = Runnable {
-        if (state.get() == State.ARMED) show("No tag found yet", "Slide the tag slowly over the back of the phone${antennaHint()}. The phone buzzes when it finds it. A thick case can block it.")
+        if (state.get() == State.ARMED) show("No tag found yet", "Slide the tag slowly over the back of the phone${antennaHint()}. The phone buzzes when it finds it. If it doesn't, turn the tag upside down and take off a thick case.")
+    }
+    /**
+     * Reader mode is forgotten when NFC is switched off and on, or when the phone's NFC service crashes and restarts
+     * (seen on a OnePlus 10 Pro while powering a large panel); without this the app finds no tags until it is reopened.
+     */
+    private val nfcChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val now = intent.getIntExtra(NfcAdapter.EXTRA_ADAPTER_STATE, 0)
+            Log.d(TAG, "NFC adapter state $now")
+            if (now == NfcAdapter.STATE_ON || now == NfcAdapter.STATE_OFF) listen()
+        }
     }
     /** When a tag was last on the sensor; NFC thread only. */
     private var lastSeen = 0L
@@ -340,6 +355,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     // system "New tag collected" screen. Cost: no tap-to-pay while Noinky is in front.
     override fun onResume() {
         super.onResume()
+        val changes = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(nfcChanged, changes, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(nfcChanged, changes)
+        listen()
+    }
+
+    private fun listen() {
         val adapter = nfc ?: return showSensor("This phone has no NFC", R.color.bad)
         if (!adapter.isEnabled) {
             showSensor("NFC is off", R.color.bad)
@@ -358,6 +380,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     override fun onPause() {
         super.onPause()
+        unregisterReceiver(nfcChanged)
         nfc?.disableReaderMode(this)
     }
 
@@ -406,7 +429,10 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         show("Writing - don't move", "Keep holding until it says Done.")
         runOnUiThread { bar.progress = 0 }
         try {
-            img.device.write(tag, img.pixels) { p -> runOnUiThread { bar.progress = p } }
+            img.device.write(tag, img.pixels, { p -> runOnUiThread { bar.progress = p } }) { head, body ->
+                buzz(40)
+                show(head, body)
+            }
             Log.d(TAG, "write done")
             buzz(80, 100, 80)
             go(State.EDITING, "Done", "The tag shows your photo. You can move it now.")
@@ -420,6 +446,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             buzz(500)
             runOnUiThread { copy("InkTap screen details", e.details) }
             go(State.EDITING, "Couldn't write", e.message!!)
+        } catch (e: PowerLost) {
+            Log.d(TAG, "power lost while drawing")
+            buzz(40)
+            go(State.ARMED, "Needs more power", "Your photo is on the tag. Slide the tag a few millimetres and hold it there; it tries again by itself.")
+            return false
         } catch (e: DeviceError) {
             Log.w(TAG, "write refused: ${e.message}")
             buzz(500)
