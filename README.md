@@ -46,7 +46,7 @@ Every release is signed with the same key, so a new version installs over the ol
 
 InkTap is in a closed test on Google Play, and Google needs at least 12 testers in the test for 14 days in a row before it can go public. If you have an Android phone with NFC and one of these frames, I'd love your help. You get a working app now, and I get to see how it does on more phones.
 
-1. Join the [InkTap testers group](https://groups.google.com/g/inktap-testers) with the Google account you use on your phone.
+1. Join the [InkTap testers group](https://groups.google.com/g/inktap) with the Google account you use on your phone.
 2. On your phone, open the [InkTap testing page](https://play.google.com/apps/testing/com.cydeswype.inktap) and tap **Become a tester**.
 3. Install InkTap from Google Play.
 4. Stay in the test for at least 14 days. If something goes wrong, open **Help** in the app, tap **Copy details for a report** and paste it into an [issue](https://github.com/CydeSwype/noinky/issues).
