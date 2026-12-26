@@ -29,8 +29,11 @@ open class DeviceError(message: String) : IOException(message)
 
 val DEVICES: List<Device> = listOf(BwryKeychain) + NfcaProtocol.PANELS.map(::NfcaTag)
 
-/** The tag dropped off while drawing: too little power. The photo is on it, so only the redraw is left to retry. */
-class PowerLost : IOException("lost while drawing")
+/**
+ * The photo is on the tag, and the next step needs the tag switched off and on again: the app turns the NFC field off
+ * for a moment and calls write again. [heading] and [body] are shown meanwhile.
+ */
+class NeedsRestart(val heading: String, val body: String) : IOException(heading)
 
 /** The panel reported a size other than the one the image was rendered for. Nothing was written. */
 class FrameDetected(val width: Int, val height: Int) :

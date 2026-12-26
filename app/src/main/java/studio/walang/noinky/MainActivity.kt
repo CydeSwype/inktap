@@ -2,6 +2,7 @@ package studio.walang.noinky
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -48,7 +49,7 @@ import studio.walang.noinky.device.DEVICES
 import studio.walang.noinky.device.Device
 import studio.walang.noinky.device.DeviceError
 import studio.walang.noinky.device.FrameDetected
-import studio.walang.noinky.device.PowerLost
+import studio.walang.noinky.device.NeedsRestart
 import studio.walang.noinky.device.UnsupportedScreen
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
@@ -84,8 +85,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     /** What the tag will show, rendered on the UI thread from the editor. */
     @Volatile private var frame: Frame? = null
     private val render = Runnable(::renderPreview)
+    private val relisten = Runnable(::listen)
+    private var resumed = false
+    private var help: Dialog? = null
     private val nudge = Runnable {
-        if (state.get() == State.ARMED) show("No tag found yet", "Slide the tag slowly over the back of the phone${antennaHint()}. The phone buzzes when it finds it. If it doesn't, turn the tag upside down and take off a thick case.")
+        if (state.get() == State.ARMED) show("No tag found yet", "Slide the tag slowly over the back of the phone${antennaHint()}. The phone buzzes when it finds it. If it doesn't, turn the tag upside down and take off a thick case. Help has more tips.")
     }
     /**
      * Reader mode is forgotten when NFC is switched off and on, or when the phone's NFC service crashes and restarts
@@ -100,6 +104,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     }
     /** When a tag was last on the sensor; NFC thread only. */
     private var lastSeen = 0L
+    @Volatile private var foundAt = 0L
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -194,7 +199,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
             addView(card, match())
-            addView(deviceBtn, match().apply { topMargin = 12.dp })
+            addView(LinearLayout(this@MainActivity).apply {
+                isBaselineAligned = false // a two-line name would push its button down and clip it
+                addView(deviceBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(button("Help") { showHelp() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = 8.dp })
+            }, match().apply { topMargin = 12.dp })
             addView(editor, match().apply { topMargin = 12.dp })
             addView(tools, match().apply { topMargin = 12.dp })
             addView(adjustHeader, match().apply { topMargin = 16.dp })
@@ -244,6 +253,38 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             .show()
     }
 
+    /** A full-screen page in the app's own theme, so its colours are as explicit as the main screen's. */
+    private fun showHelp() {
+        if (help != null) return
+        val page = Dialog(this, R.style.AppTheme)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16.dp, 16.dp, 16.dp, 16.dp)
+            addView(label(22f, R.color.text).apply { text = "Help"; typeface = Typeface.DEFAULT_BOLD })
+            (listOf(Tip("Your phone: ${Build.MODEL}", phoneNote(Build.MODEL))) + TIPS).forEach { tip ->
+                addView(label(16f, R.color.text).apply { text = tip.title; typeface = Typeface.DEFAULT_BOLD }, match().apply { topMargin = 20.dp })
+                addView(label(15f, R.color.text2).apply { text = tip.body }, match().apply { topMargin = 4.dp })
+            }
+            addView(button("Copy details for a report") {
+                copy("InkTap report", report(
+                    packageManager.getPackageInfo(packageName, 0).versionName ?: "?", Build.MANUFACTURER, Build.MODEL,
+                    Build.VERSION.RELEASE, "${device.name}, ${device.width}x${device.height}", title.text.toString(),
+                ))
+                Toast.makeText(this@MainActivity, "Copied", Toast.LENGTH_SHORT).show()
+            }, match().apply { topMargin = 24.dp })
+            addView(button("Close", filled = true) { page.dismiss() }, match().apply { topMargin = 8.dp })
+        }
+        page.setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(column) })
+        page.window?.decorView?.let {
+            @Suppress("DEPRECATION")
+            it.systemUiVisibility = window.decorView.systemUiVisibility
+            if (Build.VERSION.SDK_INT >= 29) it.isForceDarkAllowed = false
+        }
+        page.setOnDismissListener { help = null }
+        help = page
+        page.show()
+    }
+
     private fun select(d: Device) {
         if (d === device) return
         // Disarm first, or a tag tapped right now gets the old crop stretched to the new shape.
@@ -282,6 +323,8 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     private fun show(head: String, body: String) {
         runOnUiThread {
             val s = state.get()
+            // A write can start behind the Help page: its messages have to be seen.
+            if (s == State.WRITING) help?.dismiss()
             // Screen-off stops NFC, which cuts power to the battery-less panel mid-redraw.
             if (s == State.ARMED || s == State.WRITING) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -355,6 +398,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     // system "New tag collected" screen. Cost: no tap-to-pay while Noinky is in front.
     override fun onResume() {
         super.onResume()
+        resumed = true
         val changes = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(nfcChanged, changes, RECEIVER_NOT_EXPORTED)
         else registerReceiver(nfcChanged, changes)
@@ -378,8 +422,15 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         )
     }
 
+    override fun onDestroy() {
+        help?.dismiss()
+        super.onDestroy()
+    }
+
     override fun onPause() {
         super.onPause()
+        resumed = false
+        crop.removeCallbacks(relisten)
         unregisterReceiver(nfcChanged)
         nfc?.disableReaderMode(this)
     }
@@ -389,6 +440,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
      * pressing Ready to send with the tag already in place starts the write: Android reports a tag only once.
      */
     override fun onTagDiscovered(tag: Tag) {
+        foundAt = System.currentTimeMillis()
         Log.d(TAG, "tag found, state ${state.get()}, ${tag.techList.joinToString { it.substringAfterLast('.') }}")
         // Some panels ignore Android's presence check and are found again and again: buzz only the first time.
         if (System.currentTimeMillis() - lastSeen > 2000) buzz(80)
@@ -446,10 +498,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             buzz(500)
             runOnUiThread { copy("InkTap screen details", e.details) }
             go(State.EDITING, "Couldn't write", e.message!!)
-        } catch (e: PowerLost) {
-            Log.d(TAG, "power lost while drawing")
+        } catch (e: NeedsRestart) {
+            Log.d(TAG, "restarting the tag: ${e.heading}")
             buzz(40)
-            go(State.ARMED, "Needs more power", "Your photo is on the tag. Slide the tag a few millimetres and hold it there; it tries again by itself.")
+            go(State.ARMED, e.heading, e.body)
+            restartTag(tag)
             return false
         } catch (e: DeviceError) {
             Log.w(TAG, "write refused: ${e.message}")
@@ -463,6 +516,28 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             return false
         }
         return true
+    }
+
+    /**
+     * Lifts the tag off and puts it back, in effect. Android keeps the field on for as long as a tag is connected and
+     * won't change what it polls for, so first have it drop the tag, then poll only for a type no supported screen is,
+     * which leaves the tag without power, and then [listen] again.
+     */
+    private fun restartTag(tag: Tag) {
+        val dropped = runCatching { nfc?.ignore(tag, 1000, null, null) }.getOrNull()
+        val since = System.currentTimeMillis()
+        Log.d(TAG, "dropped the tag: $dropped")
+        runOnUiThread {
+            if (!resumed) return@runOnUiThread
+            crop.removeCallbacks(relisten)
+            crop.postDelayed({
+                if (resumed) nfc?.enableReaderMode(this, this, NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
+            }, 300)
+            crop.postDelayed(relisten, 2500)
+            crop.postDelayed({
+                if (state.get() == State.ARMED && foundAt < since) show("Lift the tag off and put it back", "Your photo is on the tag. It draws once the phone finds it again.")
+            }, 5500)
+        }
     }
 
     private fun showSensor(text: String, colorRes: Int) = runOnUiThread {

@@ -12,7 +12,9 @@
 - Tags of every NFC type are noticed, so one the app can't use says so instead of looking like no tag.
 - Pressing **Ready to send** with the tag already on the phone starts the write; before, you had to lift it and tap again.
 - 432x432 4-colour magnets, tested on real hardware. If the phone gives the tag too little power to redraw, the app says so, keeps trying while you move the tag, and doesn't upload the photo again.
+- Large magnets draw only just after they power up, so the app restarts the tag between sending and drawing, and asks you to lift it off and put it back if the phone can't do that.
 - The app finds tags again by itself after the phone's NFC restarts.
+- **Help** in the app: how to hold the tag, what to do when it doesn't draw, whether your phone has been tested, and a button that copies your phone's details for a report. COMPATIBILITY.md lists the phones tried.
 - Privacy policy (PRIVACY.md) and an app bundle build for Google Play.
 
 ### Fixed

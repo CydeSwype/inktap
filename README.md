@@ -11,7 +11,7 @@ No accounts, no network, no dependencies. See [PRIVACY.md](PRIVACY.md).
 | Screen | Pixels | Inks | Status |
 |---|---|---|---|
 | Einky 4-colour keychain | 200x200 | black, white, red, yellow | works |
-| Einky 4-colour photo magnet / frame | read from the screen | black, white, red, yellow | experimental |
+| Einky 4-colour photo magnet / frame | read from the screen | black, white, red, yellow | 432x432 works on some phones, see [COMPATIBILITY.md](COMPATIBILITY.md); other sizes experimental |
 | Good Display 4-colour cards | 400x300, 296x128, 250x128 | black, white, red, yellow | experimental |
 | Waveshare 1.54" | 200x200 | black, white, red | experimental |
 | Waveshare 2.13" | 250x122 | black, white | experimental |
@@ -63,6 +63,8 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 6. Press **Ready to send**, then hold the tag flat on the back of the phone and keep it still until it says Done (about 20 seconds for the keychain).
 
 The screen stays on while ready or writing: if it turns off, NFC stops and the panel loses power mid-redraw. While InkTap is open it takes every NFC tap, so tap-to-pay won't work until you leave the app.
+
+If it doesn't work, tap **Help** in the app. Phones differ in how much power they give a screen: [COMPATIBILITY.md](COMPATIBILITY.md) lists the ones tried so far.
 
 ## Adding a device
 

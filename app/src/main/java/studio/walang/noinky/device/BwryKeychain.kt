@@ -26,19 +26,21 @@ object BwryKeychain : Device {
             val cfg = readConfig(iso)
             // The photo was cropped for another size: don't write, let the user re-crop for this panel.
             if (cfg.width * cfg.height != image.size || cfg.width != width || cfg.height != height) throw FrameDetected(cfg.width, cfg.height)
-            if (stored?.let { it.uid.contentEquals(tag.id) && it.image.contentEquals(image) } != true) {
+            val keychain = cfg.width == 200 && cfg.height == 200
+            val photo = stored?.takeIf { it.uid.contentEquals(tag.id) && it.image.contentEquals(image) }
+            if (photo == null) {
                 stored = null
                 upload(iso, cfg, image, progress)
+                if (!keychain) {
+                    stored = Stored(tag.id, image)
+                    Thread.sleep(500)
+                    throw NeedsRestart("Photo sent - don't move", "Keep holding. The tag draws it next.")
+                }
                 waitIdle(iso)
-                stored = Stored(tag.id, image)
-            } else {
-                Log.d("InkTap", "photo already on the tag")
-                // Redrawing the moment a starved tag is back knocks it straight off again, many times a second.
-                Thread.sleep(1000)
-            }
+            } else Log.d("InkTap", "photo already on the tag")
             iso.timeout = REDRAW_MAX_MS
-            // The polled redraw is the one proven on the keychain; bigger panels need to be told about low power.
-            if (cfg.width == 200 && cfg.height == 200) refresh(iso, progress) else heldRefresh(iso, stored!!, progress, status)
+            // The polled redraw is the one proven on the keychain; bigger panels need to say why a redraw failed.
+            if (photo == null) refresh(iso, progress) else heldRefresh(iso, photo, progress, status)
             stored = null
             progress(100)
         } finally {
@@ -49,7 +51,6 @@ object BwryKeychain : Device {
     /** A photo that is on the tag but not drawn yet, so a tag lost mid-redraw needs only the redraw again. NFC thread only. */
     private class Stored(val uid: ByteArray, val image: ByteArray) {
         var tries = 0
-        var losses = 0
     }
     private var stored: Stored? = null
 
@@ -78,45 +79,41 @@ object BwryKeychain : Device {
     }
 
     /**
-     * The tag answers only when the redraw is over. A 432x432 magnet needs more power than a phone gives it unless it sits
-     * just right, so on a low power alarm keep trying, with longer to charge, while the user moves it about.
+     * The tag answers only when the redraw is over. A 432x432 magnet only ever finished one that was the first command
+     * after power-up: right after an upload, or repeated on the same contact, it raised its low power alarm or dropped off.
      */
     private fun heldRefresh(iso: IsoDep, photo: Stored, progress: (Int) -> Unit, status: (String, String) -> Unit) {
-        val end = System.currentTimeMillis() + LOW_POWER_MAX_MS
-        while (true) {
-            val delay = CHARGE_DELAYS[photo.tries++ % CHARGE_DELAYS.size]
-            val start = System.currentTimeMillis()
-            val ticker = thread {
-                runCatching {
-                    // The alarm comes about a second after power-up, so past that the panel is drawing.
-                    Thread.sleep(delay * 100L + 2500)
-                    status("Drawing - don't move", "The picture may flash. Keep holding until it says Done.")
-                    val drawing = System.currentTimeMillis()
-                    while (true) {
-                        progress(redrawProgress(System.currentTimeMillis() - drawing))
-                        Thread.sleep(250)
-                    }
+        val delay = CHARGE_DELAYS[photo.tries++ % CHARGE_DELAYS.size]
+        val start = System.currentTimeMillis()
+        val ticker = thread {
+            runCatching {
+                // The alarm comes about a second after power-up, so past that the panel is drawing.
+                Thread.sleep(delay * 100L + 2500)
+                status("Drawing - don't move", "The picture may flash. Keep holding until it says Done.")
+                val drawing = System.currentTimeMillis()
+                while (true) {
+                    progress(redrawProgress(System.currentTimeMillis() - drawing))
+                    Thread.sleep(250)
                 }
             }
-            val r = try {
-                send(iso, BwryProtocol.refreshApdu(0, withFlag = false, delay = delay)).hex()
-            } catch (e: IOException) {
-                Log.d("InkTap", "lost ${System.currentTimeMillis() - start} ms into a redraw with delay $delay")
-                if (++photo.losses % MAX_LOSSES == 0) throw DeviceError(NO_POWER)
-                throw PowerLost()
-            } finally {
-                ticker.interrupt()
-                ticker.join()
-            }
-            val took = System.currentTimeMillis() - start
-            Log.d("InkTap", "redraw with delay $delay answered $r after $took ms")
-            when {
-                // No panel redraws this fast: it answered without waiting, so ask until it is done.
-                r.endsWith("9000") -> return if (took < 3000) pollRedraw(iso, progress) else Unit
-                r != BwryProtocol.LOW_POWER -> throw IOException("redraw refused ($r)")
-                System.currentTimeMillis() > end -> throw DeviceError(NO_POWER)
-            }
-            status("Needs more power", "Your photo is on the tag. Slide the tag a few millimetres at a time and pause; each buzz is a new try.")
+        }
+        val r = try {
+            send(iso, BwryProtocol.refreshApdu(0, withFlag = false, delay = delay)).hex()
+        } catch (e: IOException) {
+            "lost"
+        } finally {
+            ticker.interrupt()
+            ticker.join()
+        }
+        val took = System.currentTimeMillis() - start
+        Log.d("InkTap", "redraw ${photo.tries} with delay $delay: $r after $took ms")
+        when {
+            // No panel redraws this fast: it answered without waiting, so ask until it is done.
+            r.endsWith("9000") -> if (took < 3000) pollRedraw(iso, progress)
+            r != "lost" && r != BwryProtocol.LOW_POWER -> throw IOException("redraw refused ($r)")
+            photo.tries % MAX_TRIES == 0 -> throw DeviceError("The photo is on the tag, but the phone isn't giving it enough power to draw it. Take off any case, find a better spot and press Ready to send. Help has more tips.")
+            photo.tries < 3 -> throw NeedsRestart("Trying again - don't move", "Your photo is on the tag. It didn't draw yet.")
+            else -> throw NeedsRestart("Needs more power", "Your photo is on the tag. Lift it off, wait two seconds, and put it back a few millimetres over. It tries again by itself.")
         }
     }
 
@@ -164,9 +161,7 @@ object BwryKeychain : Device {
     // Progress bar split: upload is quick, the ~17 s redraw dominates.
     private const val UPLOAD_SHARE = 30
     private const val REDRAW_MAX_MS = 60_000
-    private const val NO_POWER = "The photo is on the tag, but your phone isn't giving it enough power to draw it. Take off any case, find a better spot and press Ready to send."
-    private const val MAX_LOSSES = 15
-    private const val LOW_POWER_MAX_MS = 90_000L
+    private const val MAX_TRIES = 12
     private val CHARGE_DELAYS = intArrayOf(20, 40, 10, 5) // 2 s first: the delay a 432x432 magnet first finished with
     private const val REDRAW_MS = 18_000L
 }
