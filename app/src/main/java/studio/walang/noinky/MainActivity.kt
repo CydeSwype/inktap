@@ -18,8 +18,13 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.nfc.NfcAdapter
 import android.nfc.Tag
+import android.nfc.tech.IsoDep
+import android.nfc.tech.NfcA
+import android.nfc.tech.TagTechnology
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -52,6 +57,8 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     private var nfc: NfcAdapter? = null
     private lateinit var title: TextView
     private lateinit var line: TextView
+    /** Live "is the tag on the sensor" line, separate from [title] so it stays true whatever the state is. */
+    private lateinit var sensor: TextView
     private lateinit var bar: ProgressBar
     private lateinit var crop: CropView
     private lateinit var preview: ImageView
@@ -70,6 +77,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     /** What the tag will show, rendered on the UI thread from the editor. */
     @Volatile private var frame: Frame? = null
     private val render = Runnable(::renderPreview)
+    private val nudge = Runnable {
+        if (state.get() == State.ARMED) show("No tag found yet", "Slide the tag slowly over the back of the phone${antennaHint()}. The phone buzzes when it finds it. A thick case can block it.")
+    }
+    /** When a tag was last on the sensor; NFC thread only. */
+    private var lastSeen = 0L
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -103,6 +115,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         val pad = 16.dp
         title = label(17f, R.color.text).apply { typeface = Typeface.DEFAULT_BOLD; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         line = label(14f, R.color.text2).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        sensor = label(14f, R.color.text2).apply { typeface = Typeface.DEFAULT_BOLD; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = ColorStateList.valueOf(colorOf(R.color.accent))
@@ -115,6 +128,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             background = GradientDrawable().apply { cornerRadius = 8.dp.toFloat(); setColor(colorOf(R.color.surface)) }
             addView(title)
             addView(line, wrap().apply { topMargin = 4.dp })
+            addView(sensor, wrap().apply { topMargin = 8.dp })
             addView(bar, match().apply { topMargin = 8.dp })
         }
 
@@ -235,7 +249,9 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         val adapter = nfc ?: return go(State.EDITING, "No NFC", "This phone has no NFC, so it can't write to a tag.")
         if (!adapter.isEnabled) return go(State.EDITING, "NFC is off", "Turn on NFC in Settings, then press Ready to send.")
         renderPreview()
-        go(State.ARMED, "Ready - hold the tag to the phone", "Place it flat on the back of the phone and keep it still.")
+        go(State.ARMED, "Ready - hold the tag to the phone", "Place it flat on the back of the phone${antennaHint()} and keep it still.")
+        crop.removeCallbacks(nudge)
+        crop.postDelayed(nudge, 12_000)
     }
 
     /** Sets [state] now on the calling thread, then updates the screen on the UI thread. */
@@ -321,11 +337,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     // system "New tag collected" screen. Cost: no tap-to-pay while Noinky is in front.
     override fun onResume() {
         super.onResume()
-        val adapter = nfc ?: return
+        val adapter = nfc ?: return showSensor("This phone has no NFC", R.color.bad)
         if (!adapter.isEnabled) {
+            showSensor("NFC is off", R.color.bad)
             if (state.compareAndSet(State.ARMED, State.EDITING)) show("NFC is off", "Turn on NFC in Settings, then press Ready to send.")
             return
         }
+        showSensor(NO_TAG, R.color.text2)
         adapter.enableReaderMode(this, this, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
     }
 
@@ -334,35 +352,101 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         nfc?.disableReaderMode(this)
     }
 
+    /**
+     * Runs on the NFC thread for as long as the tag stays on the phone, so the sensor line is live and
+     * pressing Ready to send with the tag already in place starts the write: Android reports a tag only once.
+     */
     override fun onTagDiscovered(tag: Tag) {
-        val img = frame
-        if (img == null || !state.compareAndSet(State.ARMED, State.WRITING)) {
-            when (state.get()) {
-                State.EMPTY -> show("Not ready yet", "Choose a photo first.")
-                State.EDITING -> show("Not ready yet", "Press Ready to send, then hold the tag to the phone.")
-                else -> {}
-            }
-            return
+        Log.d(TAG, "tag found, state ${state.get()}, ${tag.techList.joinToString { it.substringAfterLast('.') }}")
+        // Some panels ignore Android's presence check and are found again and again: buzz only the first time.
+        if (System.currentTimeMillis() - lastSeen > 2000) buzz(80)
+        showSensor("\u25CF Tag found - hold it there", R.color.good)
+        when (state.get()) {
+            State.EMPTY -> show("Tag found", "Choose a photo to send to it.")
+            State.EDITING -> show("Tag found", "Press Ready to send to write your photo.")
+            else -> {}
         }
+        do {
+            val img = frame
+            if (img != null && state.compareAndSet(State.ARMED, State.WRITING) && !write(tag, img)) break
+        } while (waitForArm(tag))
+        lastSeen = System.currentTimeMillis()
+        Log.d(TAG, "tag gone, state ${state.get()}")
+        showSensor(NO_TAG, R.color.text2)
+    }
+
+    /** Watches a tag that isn't being written. True once the user presses Ready to send, false when the tag leaves. */
+    private fun waitForArm(tag: Tag): Boolean {
+        val tech: TagTechnology = IsoDep.get(tag) ?: NfcA.get(tag) ?: return false
+        try {
+            tech.connect()
+            while (tech.isConnected) {
+                if (state.get() == State.ARMED) return true
+                Thread.sleep(200)
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "tag watch ended: $e")
+        } finally {
+            runCatching { tech.close() } // the driver opens its own connection
+        }
+        return false
+    }
+
+    /** False when the tag was lost: Android reports it again once it is back. */
+    private fun write(tag: Tag, img: Frame): Boolean {
         show("Writing - don't move", "Keep holding until it says Done.")
         runOnUiThread { bar.progress = 0 }
         try {
             img.device.write(tag, img.pixels) { p -> runOnUiThread { bar.progress = p } }
+            Log.d(TAG, "write done")
+            buzz(80, 100, 80)
             go(State.EDITING, "Done", "The tag shows your photo. You can move it now.")
         } catch (e: FrameDetected) {
+            Log.d(TAG, "screen is ${e.width}x${e.height}, nothing written")
+            buzz(80, 100, 80)
             runOnUiThread { adopt(e) }
             go(State.EDITING, "Found your screen", e.message!!)
         } catch (e: UnsupportedScreen) {
             Log.w(TAG, "unsupported screen: ${e.details}")
+            buzz(500)
             runOnUiThread { copy("InkTap screen details", e.details) }
             go(State.EDITING, "Couldn't write", e.message!!)
         } catch (e: DeviceError) {
+            Log.w(TAG, "write refused: ${e.message}")
+            buzz(500)
             go(State.EDITING, "Couldn't write", e.message!!)
         } catch (e: Throwable) {
             // IOException when the tag leaves the field, SecurityException "Tag is out of date"; Throwable so nothing leaves the UI stuck in WRITING.
             Log.w(TAG, "write failed", e)
-            go(State.ARMED, "Lost the tag", "Hold it flat and still on the back of the phone to try again.")
+            buzz(500)
+            go(State.ARMED, "Lost the tag", "Lift it off, then hold it flat and still on the back of the phone to try again.")
+            return false
         }
+        return true
+    }
+
+    private fun showSensor(text: String, colorRes: Int) = runOnUiThread {
+        sensor.text = text
+        sensor.setTextColor(colorOf(colorRes))
+    }
+
+    /** Vibrates: on, off, on... in milliseconds. */
+    private fun buzz(vararg ms: Long) {
+        val v = getSystemService(Vibrator::class.java) ?: return
+        val pattern = longArrayOf(0) + ms
+        if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        else @Suppress("DEPRECATION") v.vibrate(pattern, -1)
+    }
+
+    /** ", about N cm from the top" on phones that say where their NFC antenna is (Android 14 on, and not all do). */
+    private fun antennaHint(): String {
+        if (Build.VERSION.SDK_INT < 34) return ""
+        val info = runCatching { nfc?.nfcAntennaInfo }.getOrNull() ?: return ""
+        val antenna = info.availableNfcAntennas.firstOrNull() ?: return ""
+        // Millimetres, measured from the bottom left of the screen side.
+        val fromTop = info.deviceHeight - antenna.locationY
+        Log.d(TAG, "antenna ${antenna.locationX},${antenna.locationY} on ${info.deviceWidth}x${info.deviceHeight} mm")
+        return if (fromTop in 1 until info.deviceHeight) ", about ${maxOf(1, (fromTop + 5) / 10)} cm from the top" else ""
     }
 
     /** Takes the size a 4-colour panel reported, so the crop and preview match it. */
@@ -457,6 +541,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     companion object {
         private const val TAG = "InkTap"
+        private const val NO_TAG = "\u25CB No tag on the phone"
         private const val PICK = 1
         private const val MAX_SIDE = 2048
         private const val KEY_PHOTO = "photo"

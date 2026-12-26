@@ -49,7 +49,7 @@ InkTap is an independent project and isn't affiliated with Einky, Waveshare or G
 - **Ads:** none.
 - **Target audience:** 13 and over (general photo utility; not designed for children).
 - **Content rating questionnaire:** utility app, no user-generated content shared, no violence, no gambling.
-- **Permissions:** NFC only. Photos are opened through the system picker, so no photo or storage permission.
+- **Permissions:** NFC, and vibration for tag feedback. Photos are opened through the system picker, so no photo or storage permission.
 
 ## Release steps (Ian)
 
