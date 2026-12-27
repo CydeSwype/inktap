@@ -29,6 +29,16 @@ InkTap is an independent project, not affiliated with or endorsed by Einky or Wa
 
 Other panels need a driver; see [Adding a device](#adding-a-device).
 
+## Tested frames
+
+Many cheap NFC e-paper frames and magnets are sold under different brand names but use the same few screens. This list is for buyers: find your frame here to see whether someone has already got it working with InkTap. If yours isn't listed, check the screen size and inks against [Supported devices](#supported-devices) and try it; the app refuses a tag it doesn't recognise without writing anything.
+
+| Frame | Where | Screen | Phones that worked | Status |
+|---|---|---|---|---|
+| E-Paper Fridge Magnet Plus+, 4-colour NFC photo magnet | [Amazon US (B0HLH8943Q)](https://www.amazon.com/dp/B0HLH8943Q) | 432x432, black, white, red, yellow | Google Pixel 8 | **Works.** The frame InkTap was tested on, and a good cheap example of this kind of frame. |
+
+Status uses the same words as the table above, and per-phone results are in [COMPATIBILITY.md](COMPATIBILITY.md). To add a frame, open an issue with its listing name and link, the size InkTap detected, your phone and whether the picture finished.
+
 ## Requirements
 
 - Android 7.0 or later, with NFC.
@@ -36,7 +46,7 @@ Other panels need a driver; see [Adding a device](#adding-a-device).
 
 ## Install
 
-1. Open the repo's [Releases](https://github.com/CydeSwype/noinky/releases) page on your phone.
+1. Open the repo's [Releases](https://github.com/CydeSwype/inktap/releases) page on your phone.
 2. Download `inktap-vX.Y.Z.apk` from the latest release and open it.
 3. Allow your browser to install apps when Android asks.
 
@@ -49,7 +59,7 @@ InkTap is in a closed test on Google Play, and Google needs at least 12 testers 
 1. Join the [InkTap testers group](https://groups.google.com/g/inktap) with the Google account you use on your phone.
 2. On your phone, open the [InkTap testing page](https://play.google.com/apps/testing/com.cydeswype.inktap) and tap **Become a tester**.
 3. Install InkTap from Google Play.
-4. Stay in the test for at least 14 days. If something goes wrong, open **Help** in the app, tap **Copy details for a report** and paste it into an [issue](https://github.com/CydeSwype/noinky/issues).
+4. Stay in the test for at least 14 days. If something goes wrong, open **Help** in the app, tap **Copy details for a report** and paste it into an [issue](https://github.com/CydeSwype/inktap/issues).
 
 If you installed the APK from Releases, uninstall it first, since the Play version is signed with a different key.
 

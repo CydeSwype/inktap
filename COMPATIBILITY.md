@@ -6,6 +6,8 @@ A battery-less screen gets all its power from the phone's NFC, and phones differ
 
 ## 432x432 4-colour magnet (Einky / Tapmora type)
 
+Tested with the E-Paper Fridge Magnet Plus+ from [Amazon US (B0HLH8943Q)](https://www.amazon.com/dp/B0HLH8943Q). The README's [Tested frames](README.md#tested-frames) table lists frames by name.
+
 | Phone | Android | Finds tag | Sends photo | Draws it | Status |
 |---|---|---|---|---|---|
 | Google Pixel 8 | 17 | yes | yes | yes, 18 to 20 s | **Works.** Three photos finished on 2026-12-25, each time after the magnet had been lifted off and put back. |
@@ -21,7 +23,7 @@ Not tried on any phone yet.
 
 ## Add your phone
 
-In InkTap, tap **Help**, then **Copy details for a report**, and paste them into a [new issue](https://github.com/CydeSwype/noinky/issues/new) with:
+In InkTap, tap **Help**, then **Copy details for a report**, and paste them into a [new issue](https://github.com/CydeSwype/inktap/issues/new) with:
 
 - which screen you have
 - the last message InkTap showed
